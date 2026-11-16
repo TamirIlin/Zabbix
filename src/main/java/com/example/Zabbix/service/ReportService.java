@@ -19,12 +19,17 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 @Service
 public class ReportService {
 
     private static final int MAX_POINTS = 250;
     private static final long MAX_RANGE_SECONDS = 366L * 24 * 3600;
+    private static final ExecutorService IO_EXECUTOR = Executors.newVirtualThreadPerTaskExecutor();
 
     private final SettingsService settingsService;
     private final ZabbixClient zabbixClient;
@@ -68,21 +73,29 @@ public class ReportService {
         List<ZabbixItem> items = zabbixClient.getItems(
                 settings.getZabbixUrl(), settings.getApiToken(), hostId);
 
-        List<MetricSeries> series = new ArrayList<>();
+        List<CompletableFuture<MetricSeries>> futures = new ArrayList<>();
         for (MetricType type : MetricType.values()) {
             if (!requestedMetrics.contains(type)) {
                 continue;
             }
-            Optional<MetricResolver.MetricPlan> plan = metricResolver.resolve(type, items);
-            if (plan.isEmpty()) {
-                series.add(MetricSeries.empty(type));
-                continue;
-            }
-            List<MetricPoint> points = loadPoints(settings, plan.get(), from, to);
-            series.add(toSeries(type, points));
+            futures.add(CompletableFuture.supplyAsync(
+                    () -> buildSeries(settings, items, type, from, to), IO_EXECUTOR));
+        }
+        List<MetricSeries> series = new ArrayList<>();
+        for (CompletableFuture<MetricSeries> future : futures) {
+            series.add(await(future));
         }
 
         return new ReportResponse(host.hostId(), host.name(), host.ip(), host.up(), from, to, series);
+    }
+
+    private MetricSeries buildSeries(ZabbixSettings settings, List<ZabbixItem> items,
+                                     MetricType type, long from, long to) {
+        Optional<MetricResolver.MetricPlan> plan = metricResolver.resolve(type, items);
+        if (plan.isEmpty()) {
+            return MetricSeries.empty(type);
+        }
+        return toSeries(type, loadPoints(settings, plan.get(), from, to));
     }
 
     private List<MetricPoint> loadPoints(ZabbixSettings settings, MetricResolver.MetricPlan plan,
@@ -235,5 +248,20 @@ public class ReportService {
 
     private double round(double value) {
         return Math.round(value * 100.0) / 100.0;
+    }
+
+    private <T> T await(CompletableFuture<T> future) {
+        try {
+            return future.join();
+        } catch (CompletionException ex) {
+            Throwable cause = ex.getCause();
+            if (cause instanceof ZabbixApiException zabbixApiException) {
+                throw zabbixApiException;
+            }
+            if (cause instanceof RuntimeException runtimeException) {
+                throw runtimeException;
+            }
+            throw new ZabbixApiException("Не удалось построить отчёт по данным Zabbix.", cause);
+        }
     }
 }

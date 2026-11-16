@@ -30,8 +30,7 @@
         result.textContent = message;
     }
 
-    if (testButton) {
-        testButton.addEventListener("click", function () {
+    if (testButton) {        testButton.addEventListener("click", function () {
             var url = urlInput ? urlInput.value.trim() : "";
             var token = tokenInput ? tokenInput.value.trim() : "";
 
@@ -79,6 +78,15 @@
                     testButton.disabled = false;
                     testButton.innerHTML = originalText;
                 });
+        });
+    }
+
+    var disconnectForm = document.getElementById("disconnectForm");
+    if (disconnectForm) {
+        disconnectForm.addEventListener("submit", function (event) {
+            if (!window.confirm("Отключиться от сервера Zabbix? Сохранённые настройки будут удалены.")) {
+                event.preventDefault();
+            }
         });
     }
 })();

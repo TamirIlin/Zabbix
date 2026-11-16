@@ -43,6 +43,11 @@ public class SettingsService {
         return repository.save(settings);
     }
 
+    @Transactional
+    public void disconnect() {
+        repository.deleteAll();
+    }
+
     public String normalizeUrl(String rawUrl) {
         if (rawUrl == null || rawUrl.isBlank()) {
             throw new IllegalArgumentException("Введите адрес сервера Zabbix.");

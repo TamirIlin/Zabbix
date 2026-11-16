@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="ru" xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Проблемы · Аналитика Zabbix</title>
+    <link rel="icon" type="image/png" th:href="@{/img/my_logo.png}">
+    <link rel="stylesheet" th:href="@{/css/app.css}">
+</head>
+<body>
+<div th:replace="~{fragments/common :: header}"></div>
+
+<main class="container page">
+    <nav class="breadcrumbs" aria-label="Навигация">
+        <a th:href="@{/}">Серверы</a>
+        <span aria-hidden="true">/</span>
+        <span>Проблемы</span>
+    </nav>
+
+    <section class="page-head">
+        <div>
+            <h1>Активные проблемы</h1>
+            <p class="subtitle" th:if="${!filteredByHost}">
+                Все нерешённые проблемы, зарегистрированные Zabbix
+            </p>
+            <p class="subtitle" th:if="${filteredByHost}">
+                Проблемы выбранного сервера · <a th:href="@{/problems}">показать все</a>
+            </p>
+        </div>
+        <div class="page-actions">
+            <a class="btn btn-secondary" th:href="@{/problems(hostId=${hostId})}">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"
+                     stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M21 12a9 9 0 1 1-3-6.7"/>
+                    <path d="M21 3v6h-6"/>
+                </svg>
+                Обновить
+            </a>
+            <a class="btn btn-secondary" th:href="@{/}">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"
+                     stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="m15 18-6-6 6-6"/>
+                </svg>
+                К списку серверов
+            </a>
+        </div>
+    </section>
+
+    <div class="alert alert-info demo-banner" th:if="${demoMode}">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"
+             stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="9"/>
+            <path d="M12 8h.01M11 12h1v4h1"/>
+        </svg>
+        <div>
+            <strong>Демо-режим.</strong>
+            Проблемы сгенерированы по тестовым данным. <a th:href="@{/settings}">Подключить Zabbix</a>
+        </div>
+    </div>
+
+    <div class="alert alert-error" role="alert" th:if="${errorMessage != null}">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"
+             stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="9"/>
+            <path d="M12 8v5M12 16h.01"/>
+        </svg>
+        <div>
+            <strong>Zabbix сообщает:</strong>
+            <span th:text="${errorMessage}">Не удалось получить активные проблемы.</span>
+        </div>
+    </div>
+
+    <section class="card table-card">
+        <div class="table-toolbar">
+            <span class="problems-title">Список проблем</span>
+            <div class="toolbar-meta">
+                <span class="muted" th:text="'Всего: ' + ${problems.size()}">Всего: 0</span>
+            </div>
+        </div>
+
+        <div class="empty-state" th:if="${problems.isEmpty()}">
+            <div class="empty-icon">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"
+                     stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M20 6 9 17l-5-5"/>
+                </svg>
+            </div>
+            <h2>Активных проблем нет</h2>
+            <p>Zabbix не сообщает о нерешённых проблемах за текущий момент.</p>
+        </div>
+
+        <div class="table-scroll" th:if="${!problems.isEmpty()}">
+            <table class="data-table" id="problemsTable">
+                <thead>
+                <tr>
+                    <th scope="col">Сервер</th>
+                    <th scope="col">Проблема</th>
+                    <th scope="col">Важность</th>
+                    <th scope="col">Начало</th>
+                    <th scope="col">Подтверждена</th>
+                </tr>
+                </thead>
+                <tbody>
+                <tr th:each="p : ${problems}">
+                    <td>
+                        <a class="server-link" th:href="@{'/servers/' + ${p.hostId}}">
+                            <span class="server-avatar"
+                                  th:text="${#strings.isEmpty(p.hostName)} ? '?' : ${#strings.substring(p.hostName,0,1)}">S</span>
+                            <span th:text="${#strings.isEmpty(p.hostName)} ? p.hostId : p.hostName">server</span>
+                        </a>
+                    </td>
+                    <td class="problem-name-cell" th:text="${p.name}">Проблема</td>
+                    <td>
+                        <span class="severity-pill" th:classappend="${p.severityClass()}"
+                              th:text="${p.severityLabel()}">Высокая</span>
+                    </td>
+                    <td class="mono" th:text="${p.startedAt()}">01.01.2026 10:00</td>
+                    <td class="muted" th:text="${p.acknowledgedLabel()}">Нет</td>
+                </tr>
+                </tbody>
+            </table>
+        </div>
+    </section>
+</main>
+
+<div th:replace="~{fragments/common :: footer}"></div>
+</body>
+</html>

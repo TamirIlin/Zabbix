@@ -108,6 +108,55 @@
         </div>
     </form>
 
+    <section class="card table-card problems-on-report">
+        <div class="table-toolbar">
+            <span class="problems-title">Активные проблемы</span>
+            <div class="toolbar-meta">
+                <a class="problems-link" th:href="@{/problems(hostId=${server.hostId()})}">Все проблемы сервера</a>
+            </div>
+        </div>
+
+        <div class="alert alert-error" role="alert" th:if="${problemsError != null}">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"
+                 stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="9"/>
+                <path d="M12 8v5M12 16h.01"/>
+            </svg>
+            <div>
+                <strong>Zabbix сообщает:</strong>
+                <span th:text="${problemsError}">Не удалось получить активные проблемы.</span>
+            </div>
+        </div>
+
+        <div class="inline-empty" th:if="${problems.isEmpty() && problemsError == null}">
+            Активных проблем нет — Zabbix не сообщает о нерешённых проблемах этого сервера.
+        </div>
+
+        <div class="table-scroll" th:if="${!problems.isEmpty()}">
+            <table class="data-table" id="reportProblemsTable">
+                <thead>
+                <tr>
+                    <th scope="col">Проблема</th>
+                    <th scope="col">Важность</th>
+                    <th scope="col">Начало</th>
+                    <th scope="col">Подтверждена</th>
+                </tr>
+                </thead>
+                <tbody>
+                <tr th:each="p : ${problems}">
+                    <td class="problem-name-cell" th:text="${p.name}">Проблема</td>
+                    <td>
+                        <span class="severity-pill" th:classappend="${p.severityClass()}"
+                              th:text="${p.severityLabel()}">Высокая</span>
+                    </td>
+                    <td class="mono" th:text="${p.startedAt()}">01.01.2026 10:00</td>
+                    <td class="muted" th:text="${p.acknowledgedLabel()}">Нет</td>
+                </tr>
+                </tbody>
+            </table>
+        </div>
+    </section>
+
     <div id="reportAlert" class="alert alert-error" role="alert" hidden></div>
 
     <div id="reportLoading" class="loading-card" hidden>

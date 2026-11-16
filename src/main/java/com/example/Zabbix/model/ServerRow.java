@@ -8,6 +8,7 @@ public record ServerRow(
         MetricView cpu,
         MetricView memory,
         MetricView disk,
+        MetricView network,
         int problems
 ) {
 

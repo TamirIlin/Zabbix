@@ -1,6 +1,7 @@
 package com.example.Zabbix.service;
 
 import com.example.Zabbix.model.HistoryPoint;
+import com.example.Zabbix.model.ProblemRow;
 import com.example.Zabbix.model.ZabbixHost;
 import com.example.Zabbix.model.ZabbixItem;
 import tools.jackson.databind.JsonNode;
@@ -34,7 +35,9 @@ public class ZabbixClient {
     private static final Logger log = LoggerFactory.getLogger(ZabbixClient.class);
 
     private static final String[] ITEM_SEARCH_KEYS = {
-            "system.cpu.util", "perf_counter", "vm.memory", "vfs.fs.", "net.if."
+            "system.cpu.util", "perf_counter", "hrProcessorLoad",
+            "vm.memory", "vfs.fs.",
+            "net.if.", "ifHCInOctets", "ifHCOutOctets", "ifInOctets", "ifOutOctets"
     };
 
     private final ObjectMapper objectMapper;
@@ -51,7 +54,7 @@ public class ZabbixClient {
 
     public String getVersion(String baseUrl, String token) {
         JsonNode result = call(baseUrl, token, "apiinfo.version", objectMapper.createObjectNode(), false);
-        return result == null || result.isNull() ? "РЅРµРёР·РІРµСЃС‚РЅРѕ" : result.asString();
+        return result == null || result.isNull() ? "неизвестно" : result.asString();
     }
 
     public String testConnection(String baseUrl, String token) {
@@ -108,7 +111,7 @@ public class ZabbixClient {
 
         JsonNode result = call(baseUrl, token, "host.get", params, true);
         if (result == null || !result.isArray() || result.isEmpty()) {
-            throw new ResourceNotFoundException("РЎРµСЂРІРµСЂ СЃ РёРґРµРЅС‚РёС„РёРєР°С‚РѕСЂРѕРј " + hostId + " РЅРµ РЅР°Р№РґРµРЅ РІ Zabbix.");
+            throw new ResourceNotFoundException("Сервер с идентификатором " + hostId + " не найден в Zabbix.");
         }
         return toHost(result.get(0));
     }
@@ -116,56 +119,69 @@ public class ZabbixClient {
     public Map<String, Integer> getProblemCounts(String baseUrl, String token) {
         ObjectNode params = objectMapper.createObjectNode();
         ArrayNode output = params.putArray("output");
-        output.add("eventid");
-        output.add("objectid");
-        params.put("limit", 10000);
+        output.add("triggerid");
+        output.add("priority");
+        params.putArray("selectHosts").add("hostid");
+        params.put("only_true", true);
+        params.put("monitored", true);
+        params.put("limit", 50000);
 
-        JsonNode result = call(baseUrl, token, "problem.get", params, true);
+        JsonNode result = call(baseUrl, token, "trigger.get", params, true);
         if (result == null || !result.isArray() || result.isEmpty()) {
             return Map.of();
         }
 
-        Set<String> triggerIds = new LinkedHashSet<>();
-        for (JsonNode problem : result) {
-            String objectId = problem.path("objectid").asString("");
-            if (!objectId.isBlank()) {
-                triggerIds.add(objectId);
-            }
-        }
-        if (triggerIds.isEmpty()) {
-            return Map.of();
-        }
-
         Map<String, Integer> counts = new HashMap<>();
-        List<String> ids = new ArrayList<>(triggerIds);
-        for (int start = 0; start < ids.size(); start += 500) {
-            List<String> chunk = ids.subList(start, Math.min(start + 500, ids.size()));
-            ObjectNode triggerParams = objectMapper.createObjectNode();
-            ArrayNode triggerIdsNode = triggerParams.putArray("triggerids");
-            chunk.forEach(triggerIdsNode::add);
-            triggerParams.putArray("output").add("triggerid");
-            triggerParams.putArray("selectHosts").add("hostid");
-
-            try {
-                JsonNode triggers = call(baseUrl, token, "trigger.get", triggerParams, true);
-                if (triggers != null && triggers.isArray()) {
-                    for (JsonNode trigger : triggers) {
-                        JsonNode hosts = trigger.path("hosts");
-                        if (hosts.isArray()) {
-                            for (JsonNode host : hosts) {
-                                String hostId = host.path("hostid").asString("");
-                                if (!hostId.isBlank()) {
-                                    counts.merge(hostId, 1, Integer::sum);
-                                }
-                            }
-                        }
-                    }
+        for (JsonNode trigger : result) {
+            JsonNode hosts = trigger.path("hosts");
+            if (!hosts.isArray()) {
+                continue;
+            }
+            for (JsonNode host : hosts) {
+                String hostId = host.path("hostid").asString("");
+                if (!hostId.isBlank()) {
+                    counts.merge(hostId, 1, Integer::sum);
                 }
-            } catch (ZabbixApiException ex) {
-                log.warn("РќРµ СѓРґР°Р»РѕСЃСЊ РїРѕР»СѓС‡РёС‚СЊ РїСЂРёРІСЏР·РєСѓ РїСЂРѕР±Р»РµРј Рє СЃРµСЂРІРµСЂР°Рј: {}", ex.getUserMessage());
             }
         }
         return counts;
+    }
+
+    public List<ProblemRow> getProblems(String baseUrl, String token) {
+        ObjectNode params = objectMapper.createObjectNode();
+        ArrayNode output = params.putArray("output");
+        output.add("eventid");
+        output.add("name");
+        output.add("clock");
+        output.add("severity");
+        output.add("acknowledged");
+        params.putArray("selectHosts").add("hostid").add("name");
+        params.put("recent", false);
+        params.putArray("sortfield").add("eventid");
+        params.put("sortorder", "DESC");
+        params.put("limit", 1000);
+
+        JsonNode result = call(baseUrl, token, "problem.get", params, true);
+        List<ProblemRow> problems = new ArrayList<>();
+        if (result != null && result.isArray()) {
+            for (JsonNode node : result) {
+                String hostId = "";
+                String hostName = "";
+                JsonNode hosts = node.path("hosts");
+                if (hosts.isArray() && !hosts.isEmpty()) {
+                    hostId = hosts.get(0).path("hostid").asString("");
+                    hostName = hosts.get(0).path("name").asString("");
+                }
+                problems.add(new ProblemRow(
+                        hostId,
+                        hostName,
+                        node.path("name").asString("Проблема"),
+                        node.path("severity").asInt(0),
+                        node.path("clock").asLong(0),
+                        node.path("acknowledged").asInt(0) == 1));
+            }
+        }
+        return problems;
     }
 
     public List<ZabbixItem> getItems(String baseUrl, String token, String hostId) {
@@ -189,7 +205,8 @@ public class ZabbixClient {
         }
         params.put("searchByAny", true);
         params.putObject("filter").put("status", 0);
-        params.put("limit", 200000);
+        params.put("monitored", true);
+        params.put("limit", 100000);
 
         JsonNode result = call(baseUrl, token, "item.get", params, true);
         List<ZabbixItem> items = new ArrayList<>();
@@ -280,7 +297,7 @@ public class ZabbixClient {
             try {
                 points.add(new HistoryPoint(clock, Double.parseDouble(rawValue)));
             } catch (NumberFormatException ignored) {
-                // РџСЂРѕРїСѓСЃРєР°РµРј РЅРµРєРѕСЂСЂРµРєС‚РЅС‹Рµ Р·РЅР°С‡РµРЅРёСЏ, РЅРµ РїСЂРµСЂС‹РІР°СЏ РїРѕСЃС‚СЂРѕРµРЅРёРµ РѕС‚С‡С‘С‚Р°.
+                // Пропускаем некорректные значения, не прерывая построение отчёта.
             }
         }
         return points;
@@ -341,7 +358,7 @@ public class ZabbixClient {
         if (!dns.isBlank()) {
             return dns;
         }
-        return ip.isBlank() ? "вЂ”" : ip;
+        return ip.isBlank() ? "—" : ip;
     }
 
     private boolean isInterfaceUp(JsonNode interfaces) {
@@ -388,39 +405,48 @@ public class ZabbixClient {
         try {
             response = httpClient.send(builder.build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
         } catch (HttpTimeoutException ex) {
-            throw new ZabbixApiException("Zabbix РЅРµ РѕС‚РІРµС‚РёР» РІРѕРІСЂРµРјСЏ. РџСЂРѕРІРµСЂСЊС‚Рµ РґРѕСЃС‚СѓРїРЅРѕСЃС‚СЊ СЃРµСЂРІРµСЂР° Рё РїРѕРІС‚РѕСЂРёС‚Рµ РїРѕРїС‹С‚РєСѓ.", ex);
+            throw new ZabbixApiException("Zabbix не ответил вовремя. Проверьте доступность сервера и повторите попытку.", ex);
         } catch (ConnectException ex) {
-            throw new ZabbixApiException("РќРµ СѓРґР°Р»РѕСЃСЊ РїРѕРґРєР»СЋС‡РёС‚СЊСЃСЏ Рє Zabbix. РџСЂРѕРІРµСЂСЊС‚Рµ Р°РґСЂРµСЃ СЃРµСЂРІРµСЂР° Рё РґРѕСЃС‚СѓРїРЅРѕСЃС‚СЊ СЃРµС‚Рё.", ex);
+            throw new ZabbixApiException("Не удалось подключиться к Zabbix. Проверьте адрес сервера и доступность сети.", ex);
         } catch (IOException ex) {
-            throw new ZabbixApiException("РќРµ СѓРґР°Р»РѕСЃСЊ РїРѕРґРєР»СЋС‡РёС‚СЊСЃСЏ Рє Zabbix. РџСЂРѕРІРµСЂСЊС‚Рµ Р°РґСЂРµСЃ СЃРµСЂРІРµСЂР° Рё РґРѕСЃС‚СѓРїРЅРѕСЃС‚СЊ СЃРµС‚Рё.", ex);
+            throw new ZabbixApiException("Не удалось подключиться к Zabbix. Проверьте адрес сервера и доступность сети.", ex);
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
-            throw new ZabbixApiException("Р—Р°РїСЂРѕСЃ Рє Zabbix Р±С‹Р» РїСЂРµСЂРІР°РЅ. РџРѕРІС‚РѕСЂРёС‚Рµ РїРѕРїС‹С‚РєСѓ.", ex);
+            throw new ZabbixApiException("Запрос к Zabbix был прерван. Повторите попытку.", ex);
+        }
+
+        JsonNode root = null;
+        String body = response.body();
+        if (body != null && !body.isBlank()) {
+            try {
+                root = objectMapper.readTree(body);
+            } catch (RuntimeException ignored) {
+                // Тело ответа не является JSON — ниже обработаем по HTTP-коду.
+            }
+        }
+
+        JsonNode error = root == null ? null : root.path("error");
+        if (error != null && !error.isMissingNode() && !error.isNull()) {
+            throw new ZabbixApiException(formatZabbixError(error));
         }
 
         if (response.statusCode() == 401 || response.statusCode() == 403) {
-            throw new ZabbixApiException("Zabbix РѕС‚РєР»РѕРЅРёР» API-С‚РѕРєРµРЅ. РџСЂРѕРІРµСЂСЊС‚Рµ С‚РѕРєРµРЅ Рё РїСЂР°РІР° РґРѕСЃС‚СѓРїР°.");
+            throw new ZabbixApiException("Zabbix отклонил API-токен (HTTP " + response.statusCode()
+                    + "). Проверьте токен и права доступа.");
         }
         if (response.statusCode() == 404) {
-            throw new ZabbixApiException("Zabbix API РЅРµ РЅР°Р№РґРµРЅ РїРѕ СѓРєР°Р·Р°РЅРЅРѕРјСѓ Р°РґСЂРµСЃСѓ. РџСЂРѕРІРµСЂСЊС‚Рµ URL СЃРµСЂРІРµСЂР° Zabbix.");
+            throw new ZabbixApiException("Zabbix API не найден по указанному адресу (HTTP 404). "
+                    + "Проверьте URL сервера Zabbix.");
         }
         if (response.statusCode() >= 500) {
-            throw new ZabbixApiException("РЎРµСЂРІРµСЂ Zabbix РІСЂРµРјРµРЅРЅРѕ РЅРµРґРѕСЃС‚СѓРїРµРЅ. РџРѕРїСЂРѕР±СѓР№С‚Рµ РїРѕРІС‚РѕСЂРёС‚СЊ Р·Р°РїСЂРѕСЃ РїРѕР·Р¶Рµ.");
+            throw new ZabbixApiException("Сервер Zabbix временно недоступен (HTTP " + response.statusCode()
+                    + "). Попробуйте повторить запрос позже.");
         }
         if (response.statusCode() < 200 || response.statusCode() >= 300) {
-            throw new ZabbixApiException("Zabbix РІРµСЂРЅСѓР» РЅРµРѕР¶РёРґР°РЅРЅС‹Р№ РѕС‚РІРµС‚ (РєРѕРґ " + response.statusCode() + ").");
+            throw new ZabbixApiException("Zabbix вернул неожиданный ответ (код " + response.statusCode() + ").");
         }
-
-        JsonNode root;
-        try {
-            root = objectMapper.readTree(response.body());
-        } catch (RuntimeException ex) {
-            throw new ZabbixApiException("РџРѕ СѓРєР°Р·Р°РЅРЅРѕРјСѓ Р°РґСЂРµСЃСѓ РѕС‚РІРµС‡Р°РµС‚ РЅРµ Zabbix. РџСЂРѕРІРµСЂСЊС‚Рµ URL СЃРµСЂРІРµСЂР° Zabbix.", ex);
-        }
-
-        JsonNode error = root.path("error");
-        if (error != null && !error.isMissingNode() && !error.isNull()) {
-            throw new ZabbixApiException(translateApiError(error));
+        if (root == null) {
+            throw new ZabbixApiException("По указанному адресу отвечает не Zabbix. Проверьте URL сервера Zabbix.");
         }
         return root.path("result");
     }
@@ -429,13 +455,13 @@ public class ZabbixClient {
         try {
             return objectMapper.writeValueAsString(node);
         } catch (RuntimeException ex) {
-            throw new ZabbixApiException("РќРµ СѓРґР°Р»РѕСЃСЊ РїРѕРґРіРѕС‚РѕРІРёС‚СЊ Р·Р°РїСЂРѕСЃ Рє Zabbix.", ex);
+            throw new ZabbixApiException("Не удалось подготовить запрос к Zabbix.", ex);
         }
     }
 
     private URI buildEndpoint(String baseUrl) {
         if (baseUrl == null || baseUrl.isBlank()) {
-            throw new ZabbixApiException("РђРґСЂРµСЃ Zabbix РЅРµ СѓРєР°Р·Р°РЅ. Р—Р°РїРѕР»РЅРёС‚Рµ РЅР°СЃС‚СЂРѕР№РєРё РїРѕРґРєР»СЋС‡РµРЅРёСЏ.");
+            throw new ZabbixApiException("Адрес Zabbix не указан. Заполните настройки подключения.");
         }
         String url = baseUrl.trim();
         while (url.endsWith("/")) {
@@ -455,33 +481,33 @@ public class ZabbixClient {
             }
             return uri;
         } catch (IllegalArgumentException ex) {
-            throw new ZabbixApiException("РќРµРєРѕСЂСЂРµРєС‚РЅС‹Р№ Р°РґСЂРµСЃ Zabbix. РЈРєР°Р¶РёС‚Рµ Р°РґСЂРµСЃ РІ С„РѕСЂРјР°С‚Рµ https://zabbix.example.com.");
+            throw new ZabbixApiException("Некорректный адрес Zabbix. Укажите адрес в формате https://zabbix.example.com.");
         }
     }
 
-    private String translateApiError(JsonNode error) {
-        String message = error.path("message").asString("");
-        String data = error.path("data").asString("");
-        String joined = (message + " " + data).toLowerCase();
+    private String formatZabbixError(JsonNode error) {
+        String message = error.path("message").asString("").trim();
+        String data = error.path("data").asString("").trim();
+        String code = error.path("code").asString("").trim();
 
-        if (joined.contains("authorization") || joined.contains("token")
-                || joined.contains("session") || joined.contains("not authorized")
-                || joined.contains("permission")) {
-            return "Zabbix РѕС‚РєР»РѕРЅРёР» API-С‚РѕРєРµРЅ. РџСЂРѕРІРµСЂСЊС‚Рµ С‚РѕРєРµРЅ Рё РїСЂР°РІР° РґРѕСЃС‚СѓРїР°.";
-        }
-        if (joined.contains("invalid params") || joined.contains("invalid parameter")) {
-            return "Zabbix РЅРµ РїСЂРёРЅСЏР» РїР°СЂР°РјРµС‚СЂС‹ Р·Р°РїСЂРѕСЃР°. РџСЂРѕРІРµСЂСЊС‚Рµ РІРµСЂСЃРёСЋ Zabbix Рё РїРѕРІС‚РѕСЂРёС‚Рµ РїРѕРїС‹С‚РєСѓ.";
-        }
-        if (joined.contains("not found")) {
-            return "Р—Р°РїСЂРѕС€РµРЅРЅС‹Р№ РѕР±СЉРµРєС‚ РЅРµ РЅР°Р№РґРµРЅ РІ Zabbix.";
-        }
-        if (!message.isBlank() && !"application error.".equalsIgnoreCase(message.trim())) {
-            return "Zabbix РІРµСЂРЅСѓР» РѕС€РёР±РєСѓ: " + message;
+        String headline = "application error.".equalsIgnoreCase(message) ? "" : message;
+        StringBuilder text = new StringBuilder();
+        if (!headline.isBlank()) {
+            text.append(headline);
         }
         if (!data.isBlank()) {
-            return "Zabbix РІРµСЂРЅСѓР» РѕС€РёР±РєСѓ: " + data;
+            if (text.length() > 0) {
+                text.append(": ");
+            }
+            text.append(data);
         }
-        return "Zabbix РІРµСЂРЅСѓР» РЅРµРёР·РІРµСЃС‚РЅСѓСЋ РѕС€РёР±РєСѓ. РџРѕРІС‚РѕСЂРёС‚Рµ РїРѕРїС‹С‚РєСѓ РїРѕР·Р¶Рµ.";
+        if (text.length() > 0) {
+            return text.toString();
+        }
+        if (!code.isBlank()) {
+            return "Zabbix вернул ошибку " + code + " без описания.";
+        }
+        return "Zabbix вернул неизвестную ошибку.";
     }
 }
 

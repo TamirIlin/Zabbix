@@ -40,17 +40,17 @@ public class ExcelExportService {
             Cell titleCell = title.createCell(0);
             titleCell.setCellValue("Сводная аналитика ИТ-инфраструктуры");
             titleCell.setCellStyle(styles.title);
-            sheet.addMergedRegion(new CellRangeAddress(0, 0, 0, 6));
+            sheet.addMergedRegion(new CellRangeAddress(0, 0, 0, 7));
 
             Row subtitle = sheet.createRow(1);
             Cell subtitleCell = subtitle.createCell(0);
             subtitleCell.setCellValue("Отчёт сформирован " + LocalDateTime.now().format(DATE_FORMAT));
             subtitleCell.setCellStyle(styles.subtitle);
-            sheet.addMergedRegion(new CellRangeAddress(1, 1, 0, 6));
+            sheet.addMergedRegion(new CellRangeAddress(1, 1, 0, 7));
 
             Row header = sheet.createRow(3);
             header.setHeightInPoints(24);
-            String[] headers = {"Сервер", "IP-адрес", "Статус", "CPU", "ОЗУ", "Диск", "Проблемы"};
+            String[] headers = {"Сервер", "IP-адрес", "Статус", "CPU", "ОЗУ", "Диск", "Сеть", "Проблемы"};
             for (int i = 0; i < headers.length; i++) {
                 Cell cell = header.createCell(i);
                 cell.setCellValue(headers[i]);
@@ -77,8 +77,9 @@ public class ExcelExportService {
                 fillMetric(row, 3, server.cpu(), styles);
                 fillMetric(row, 4, server.memory(), styles);
                 fillMetric(row, 5, server.disk(), styles);
+                fillTraffic(row, 6, server.network(), styles);
 
-                Cell problems = row.createCell(6);
+                Cell problems = row.createCell(7);
                 problems.setCellValue(server.problems());
                 problems.setCellStyle(server.problems() > 0 ? styles.problems : styles.number);
             }
@@ -97,23 +98,30 @@ public class ExcelExportService {
             int totalProblems = servers.stream().mapToInt(ServerRow::problems).sum();
             footerProblems.setCellValue("Проблем: " + totalProblems);
             footerProblems.setCellStyle(styles.footer);
-            sheet.addMergedRegion(new CellRangeAddress(rowIndex + 1, rowIndex + 1, 2, 6));
+            sheet.addMergedRegion(new CellRangeAddress(rowIndex + 1, rowIndex + 1, 2, 7));
 
             sheet.createFreezePane(0, 4);
-            sheet.setAutoFilter(new CellRangeAddress(3, Math.max(3, rowIndex - 1), 0, 6));
+            sheet.setAutoFilter(new CellRangeAddress(3, Math.max(3, rowIndex - 1), 0, 7));
             sheet.setColumnWidth(0, 26 * 256);
             sheet.setColumnWidth(1, 18 * 256);
             sheet.setColumnWidth(2, 15 * 256);
             sheet.setColumnWidth(3, 12 * 256);
             sheet.setColumnWidth(4, 12 * 256);
             sheet.setColumnWidth(5, 12 * 256);
-            sheet.setColumnWidth(6, 13 * 256);
+            sheet.setColumnWidth(6, 14 * 256);
+            sheet.setColumnWidth(7, 13 * 256);
 
             workbook.write(output);
             return output.toByteArray();
         } catch (IOException ex) {
             throw new IllegalStateException("Не удалось сформировать Excel-файл.", ex);
         }
+    }
+
+    private void fillTraffic(Row row, int column, MetricView metric, Styles styles) {
+        Cell cell = row.createCell(column);
+        cell.setCellValue(metric.text());
+        cell.setCellStyle(styles.number);
     }
 
     private void fillMetric(Row row, int column, MetricView metric, Styles styles) {

@@ -90,6 +90,9 @@ public class MetricResolver {
                     if (key.startsWith("system.cpu.util")) {
                         return true;
                     }
+                    if (key.startsWith("hrprocessorload")) {
+                        return true;
+                    }
                     return key.startsWith("perf_counter")
                             && key.contains("processor")
                             && !key.contains("idle");
@@ -111,6 +114,9 @@ public class MetricResolver {
         String key = item.key().toLowerCase(Locale.ROOT);
         if (key.equals("system.cpu.util")) {
             return 100;
+        }
+        if (key.startsWith("hrprocessorload")) {
+            return 80;
         }
         if (key.startsWith("system.cpu.util")) {
             return key.contains("idle") ? 70 : 90;
@@ -175,7 +181,7 @@ public class MetricResolver {
         Map<String, List<ZabbixItem>> byInterface = new LinkedHashMap<>();
         for (ZabbixItem item : items) {
             String key = item.key().toLowerCase(Locale.ROOT);
-            if (!key.startsWith("net.if.in[") && !key.startsWith("net.if.out[")) {
+            if (!isNetworkCounterKey(key)) {
                 continue;
             }
             String iface = interfaceName(item.key());
@@ -216,6 +222,15 @@ public class MetricResolver {
             return Optional.empty();
         }
         return Optional.of(new MetricPlan(MetricType.NETWORK, PlanMode.NETWORK_SUM, planItems));
+    }
+
+    private boolean isNetworkCounterKey(String lowerKey) {
+        return lowerKey.startsWith("net.if.in[")
+                || lowerKey.startsWith("net.if.out[")
+                || lowerKey.startsWith("ifhcinoctets")
+                || lowerKey.startsWith("ifhcoutoctets")
+                || lowerKey.startsWith("ifinoctets")
+                || lowerKey.startsWith("ifoutoctets");
     }
 
     private Optional<MetricPlan> single(MetricType type, ZabbixItem item, double multiplier, double offset) {

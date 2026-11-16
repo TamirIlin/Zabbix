@@ -18,6 +18,10 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.stream.Collectors;
 
 @Service
@@ -25,6 +29,7 @@ public class DashboardService {
 
     private static final Logger log = LoggerFactory.getLogger(DashboardService.class);
     private static final long CACHE_TTL_MILLIS = 30_000;
+    private static final ExecutorService IO_EXECUTOR = Executors.newVirtualThreadPerTaskExecutor();
 
     private final SettingsService settingsService;
     private final ZabbixClient zabbixClient;
@@ -66,7 +71,7 @@ public class DashboardService {
                 return current.data;
             }
             DashboardData data = loadDashboard(settings);
-            cache = new CacheEntry(settingsVersion, now, data);
+            cache = new CacheEntry(settingsVersion, System.currentTimeMillis(), data);
             return data;
         }
     }
@@ -76,52 +81,95 @@ public class DashboardService {
     }
 
     private DashboardData loadDashboard(ZabbixSettings settings) {
-        List<ZabbixHost> hosts = zabbixClient.getHosts(settings.getZabbixUrl(), settings.getApiToken());
+        String url = settings.getZabbixUrl();
+        String token = settings.getApiToken();
 
-        Map<String, Integer> problemCounts;
-        try {
-            problemCounts = zabbixClient.getProblemCounts(settings.getZabbixUrl(), settings.getApiToken());
-        } catch (ZabbixApiException ex) {
-            log.warn("Не удалось получить активные проблемы Zabbix: {}", ex.getUserMessage());
-            problemCounts = Map.of();
-        }
+        CompletableFuture<List<ZabbixHost>> hostsFuture =
+                CompletableFuture.supplyAsync(() -> zabbixClient.getHosts(url, token), IO_EXECUTOR);
+        CompletableFuture<Loaded<Map<String, Integer>>> problemsFuture =
+                CompletableFuture.supplyAsync(() -> loadProblems(url, token), IO_EXECUTOR);
+        CompletableFuture<Loaded<Map<String, List<ZabbixItem>>>> itemsFuture =
+                CompletableFuture.supplyAsync(() -> loadItems(url, token), IO_EXECUTOR);
 
-        Map<String, List<ZabbixItem>> itemsByHost;
-        try {
-            itemsByHost = zabbixClient.getItems(settings.getZabbixUrl(), settings.getApiToken(), null)
-                    .stream()
-                    .collect(Collectors.groupingBy(ZabbixItem::hostId));
-        } catch (ZabbixApiException ex) {
-            log.warn("Не удалось получить метрики Zabbix: {}", ex.getUserMessage());
-            itemsByHost = Map.of();
-        }
+        List<ZabbixHost> hosts = await(hostsFuture);
+        Loaded<Map<String, Integer>> problems = await(problemsFuture);
+        Loaded<Map<String, List<ZabbixItem>>> items = await(itemsFuture);
 
         List<ServerRow> rows = new ArrayList<>();
         for (ZabbixHost host : hosts) {
-            List<ZabbixItem> items = itemsByHost.getOrDefault(host.hostId(), List.of());
-            Double cpu = currentMetric(MetricType.CPU, items);
-            Double memory = currentMetric(MetricType.MEMORY, items);
-            Double disk = currentMetric(MetricType.DISK, items);
+            List<ZabbixItem> hostItems = items.value().getOrDefault(host.hostId(), List.of());
             rows.add(new ServerRow(
                     host.hostId(),
                     host.name(),
                     host.ip(),
                     host.up(),
-                    MetricView.of(cpu),
-                    MetricView.of(memory),
-                    MetricView.of(disk),
-                    problemCounts.getOrDefault(host.hostId(), 0)
+                    MetricView.of(currentMetric(MetricType.CPU, hostItems)),
+                    MetricView.of(currentMetric(MetricType.MEMORY, hostItems)),
+                    MetricView.of(currentMetric(MetricType.DISK, hostItems)),
+                    MetricView.traffic(currentMetric(MetricType.NETWORK, hostItems)),
+                    problems.value().getOrDefault(host.hostId(), 0)
             ));
         }
 
         rows.sort(Comparator.comparing(row -> row.name().toLowerCase(Locale.ROOT)));
-        return new DashboardData(List.copyOf(rows), false, Instant.now());
+
+        StringBuilder warning = new StringBuilder();
+        if (problems.warning() != null) {
+            warning.append(problems.warning());
+        }
+        if (items.warning() != null) {
+            if (warning.length() > 0) {
+                warning.append("; ");
+            }
+            warning.append(items.warning());
+        }
+        return new DashboardData(List.copyOf(rows), false, Instant.now(),
+                warning.length() == 0 ? null : warning.toString());
+    }
+
+    private Loaded<Map<String, Integer>> loadProblems(String url, String token) {
+        try {
+            return new Loaded<>(zabbixClient.getProblemCounts(url, token), null);
+        } catch (ZabbixApiException ex) {
+            log.warn("Не удалось получить активные проблемы Zabbix: {}", ex.getUserMessage());
+            return new Loaded<>(Map.of(), "Активные проблемы: " + ex.getUserMessage());
+        }
+    }
+
+    private Loaded<Map<String, List<ZabbixItem>>> loadItems(String url, String token) {
+        try {
+            Map<String, List<ZabbixItem>> byHost = zabbixClient.getItems(url, token, null)
+                    .stream()
+                    .collect(Collectors.groupingBy(ZabbixItem::hostId));
+            return new Loaded<>(byHost, null);
+        } catch (ZabbixApiException ex) {
+            log.warn("Не удалось получить метрики Zabbix: {}", ex.getUserMessage());
+            return new Loaded<>(Map.of(), "Метрики CPU/ОЗУ/диска/сети: " + ex.getUserMessage());
+        }
     }
 
     private Double currentMetric(MetricType type, List<ZabbixItem> items) {
         return metricResolver.resolve(type, items)
                 .map(metricResolver::currentValue)
                 .orElse(null);
+    }
+
+    private <T> T await(CompletableFuture<T> future) {
+        try {
+            return future.join();
+        } catch (CompletionException ex) {
+            Throwable cause = ex.getCause();
+            if (cause instanceof ZabbixApiException zabbixApiException) {
+                throw zabbixApiException;
+            }
+            if (cause instanceof RuntimeException runtimeException) {
+                throw runtimeException;
+            }
+            throw new ZabbixApiException("Не удалось получить данные из Zabbix.", cause);
+        }
+    }
+
+    private record Loaded<T>(T value, String warning) {
     }
 
     private record CacheEntry(long settingsVersion, long fetchedAt, DashboardData data) {

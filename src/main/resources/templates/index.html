@@ -63,6 +63,19 @@
         </div>
     </div>
 
+    <div class="alert alert-warning" th:if="${warningMessage}" role="status">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"
+             stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 9v4M12 17h.01"/>
+            <path d="M10.3 3.8 2.4 18a2 2 0 0 0 1.8 3h15.6a2 2 0 0 0 1.8-3L13.7 3.8a2 2 0 0 0-3.4 0Z"/>
+        </svg>
+        <div>
+            <strong>Zabbix сообщает:</strong>
+            <span th:text="${warningMessage}">Не удалось загрузить часть данных.</span>
+            <a th:href="@{/settings}">Проверить настройки</a>
+        </div>
+    </div>
+
     <section class="widgets" aria-label="Сводные показатели">
         <article class="widget">
             <div class="widget-icon widget-icon-blue">
@@ -93,19 +106,21 @@
             </div>
         </article>
 
-        <article class="widget">
-            <div class="widget-icon widget-icon-violet">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
-                     stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <path d="M18 8a6 6 0 0 0-12 0c0 7-3 8-3 8h18s-3-1-3-8"/>
-                    <path d="M10.3 21a2 2 0 0 0 3.4 0"/>
-                </svg>
-            </div>
-            <div class="widget-copy">
-                <div class="widget-value" th:text="${totalProblems}">0</div>
-                <div class="widget-label">Активных проблем</div>
-            </div>
-        </article>
+        <a class="widget-link" th:href="@{/problems}" aria-label="Показать активные проблемы">
+            <article class="widget">
+                <div class="widget-icon widget-icon-violet">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+                         stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M18 8a6 6 0 0 0-12 0c0 7-3 8-3 8h18s-3-1-3-8"/>
+                        <path d="M10.3 21a2 2 0 0 0 3.4 0"/>
+                    </svg>
+                </div>
+                <div class="widget-copy">
+                    <div class="widget-value" th:text="${totalProblems}">0</div>
+                    <div class="widget-label">Активных проблем</div>
+                </div>
+            </article>
+        </a>
     </section>
 
     <section class="card table-card">
@@ -176,6 +191,11 @@
                             Диск <span class="sort-indicator" aria-hidden="true"></span>
                         </button>
                     </th>
+                    <th scope="col">
+                        <button type="button" class="sort-btn" data-sort="network" data-type="number">
+                            Сеть <span class="sort-indicator" aria-hidden="true"></span>
+                        </button>
+                    </th>
                     <th scope="col" class="th-right">
                         <button type="button" class="sort-btn" data-sort="problems" data-type="number">
                             Проблемы <span class="sort-indicator" aria-hidden="true"></span>
@@ -185,7 +205,7 @@
                 </thead>
                 <tbody id="serversBody">
                 <tr th:each="s : ${servers}"
-                    th:attr="data-name=${s.name},data-ip=${s.ip},data-up=${s.up},data-cpu=${s.cpu.value()},data-memory=${s.memory.value()},data-disk=${s.disk.value()},data-problems=${s.problems}">
+                    th:attr="data-name=${s.name},data-ip=${s.ip},data-up=${s.up},data-cpu=${s.cpu.value()},data-memory=${s.memory.value()},data-disk=${s.disk.value()},data-network=${s.network.value()},data-problems=${s.problems}">
                     <td>
                         <a class="server-link" th:href="@{'/servers/' + ${s.hostId}}">
                             <span class="server-avatar" th:text="${#strings.substring(s.name,0,1)}">S</span>
@@ -202,14 +222,18 @@
                     <td th:replace="~{fragments/metric :: cell(${s.cpu})}"></td>
                     <td th:replace="~{fragments/metric :: cell(${s.memory})}"></td>
                     <td th:replace="~{fragments/metric :: cell(${s.disk})}"></td>
+                    <td class="metric-td network-td">
+                        <span class="metric-value network-value" th:text="${s.network.text()}">—</span>
+                    </td>
                     <td class="td-right">
-                        <span class="problem-badge" th:classappend="${s.problems > 0} ? 'has-problems' : 'no-problems'">
-                            <th:block th:text="${s.problems}">0</th:block>
-                        </span>
+                        <a class="problem-badge" th:classappend="${s.problems > 0} ? 'has-problems' : 'no-problems'"
+                           th:href="@{/problems(hostId=${s.hostId})}"
+                           th:title="'Показать проблемы сервера ' + ${s.name}"
+                           th:text="${s.problems}">0</a>
                     </td>
                 </tr>
                 <tr id="emptyFilterRow" class="empty-filter-row" hidden>
-                    <td colspan="7">
+                    <td colspan="8">
                         <div class="inline-empty">По запросу ничего не найдено. Попробуйте изменить имя сервера.</div>
                     </td>
                 </tr>

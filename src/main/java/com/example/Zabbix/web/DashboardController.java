@@ -33,6 +33,7 @@ public class DashboardController {
             model.addAttribute("criticalServers", data.criticalServers());
             model.addAttribute("totalProblems", data.totalProblems());
             model.addAttribute("updatedAt", data.updatedAt());
+            model.addAttribute("warningMessage", data.warning());
         } catch (ZabbixApiException ex) {
             List<ServerRow> empty = List.of();
             model.addAttribute("servers", empty);

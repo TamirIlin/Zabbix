@@ -4,11 +4,14 @@ import com.example.Zabbix.model.MetricPoint;
 import com.example.Zabbix.model.MetricSeries;
 import com.example.Zabbix.model.MetricType;
 import com.example.Zabbix.model.MetricView;
+import com.example.Zabbix.model.ProblemRow;
 import com.example.Zabbix.model.ServerRow;
 import com.example.Zabbix.model.ServerSummary;
 import org.springframework.stereotype.Service;
 
+import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -16,31 +19,61 @@ import java.util.Map;
 @Service
 public class DemoDataService {
 
+    private static final String[][] PROBLEM_TEMPLATES = {
+            {"Высокая загрузка CPU", "4"},
+            {"Мало свободного места на диске", "3"},
+            {"Недоступен сетевой интерфейс", "5"},
+            {"Нехватка оперативной памяти", "2"},
+            {"Служба мониторинга не отвечает", "1"},
+            {"Долгий ответ приложения", "3"}
+    };
+
     private final Map<String, ServerRow> servers = new LinkedHashMap<>();
+    private final List<ProblemRow> problems = new ArrayList<>();
 
     public DemoDataService() {
-        add("demo-1", "srv-web-01", "10.10.1.11", true, 34.2, 58.1, 47.5, 0);
-        add("demo-2", "srv-web-02", "10.10.1.12", true, 72.4, 63.2, 55.1, 1);
-        add("demo-3", "srv-db-01", "10.10.2.21", true, 84.6, 78.3, 81.2, 3);
-        add("demo-4", "srv-db-02", "10.10.2.22", false, 12.4, 40.7, 66.3, 2);
-        add("demo-5", "srv-app-01", "10.10.3.31", true, 45.8, 86.4, 72.0, 1);
-        add("demo-6", "srv-app-02", "10.10.3.32", true, 28.1, 49.9, 64.3, 0);
-        add("demo-7", "srv-cache-01", "10.10.3.41", true, 63.0, 55.2, 38.4, 0);
-        add("demo-8", "srv-backup-01", "10.10.4.51", true, 8.4, 31.7, 91.3, 2);
-        add("demo-9", "srv-monitor-01", "10.10.5.61", true, 22.5, 42.8, 52.6, 0);
-        add("demo-10", "srv-proxy-01", "10.10.5.62", false, null, null, null, 0);
-        add("demo-11", "srv-file-01", "10.10.6.71", true, 15.7, 39.4, 68.9, 1);
-        add("demo-12", "srv-mail-01", "10.10.6.72", true, 51.2, 67.5, 44.1, 0);
+        add("demo-1", "srv-web-01", "10.10.1.11", true, 34.2, 58.1, 47.5, 18_400d, 0);
+        add("demo-2", "srv-web-02", "10.10.1.12", true, 72.4, 63.2, 55.1, 62_500d, 1);
+        add("demo-3", "srv-db-01", "10.10.2.21", true, 84.6, 78.3, 81.2, 240_000d, 3);
+        add("demo-4", "srv-db-02", "10.10.2.22", false, 12.4, 40.7, 66.3, null, 2);
+        add("demo-5", "srv-app-01", "10.10.3.31", true, 45.8, 86.4, 72.0, 95_000d, 1);
+        add("demo-6", "srv-app-02", "10.10.3.32", true, 28.1, 49.9, 64.3, 12_800d, 0);
+        add("demo-7", "srv-cache-01", "10.10.3.41", true, 63.0, 55.2, 38.4, 160_000d, 0);
+        add("demo-8", "srv-backup-01", "10.10.4.51", true, 8.4, 31.7, 91.3, 8_400d, 2);
+        add("demo-9", "srv-monitor-01", "10.10.5.61", true, 22.5, 42.8, 52.6, 3_200d, 0);
+        add("demo-10", "srv-proxy-01", "10.10.5.62", false, null, null, null, null, 0);
+        add("demo-11", "srv-file-01", "10.10.6.71", true, 15.7, 39.4, 68.9, 45_000d, 1);
+        add("demo-12", "srv-mail-01", "10.10.6.72", true, 51.2, 67.5, 44.1, 22_500d, 0);
+        buildProblems();
+    }
+
+    private void buildProblems() {
+        long now = Instant.now().getEpochSecond();
+        for (ServerRow row : servers.values()) {
+            int seed = Math.abs(row.hostId().hashCode());
+            for (int i = 0; i < row.problems(); i++) {
+                String[] template = PROBLEM_TEMPLATES[(seed + i) % PROBLEM_TEMPLATES.length];
+                long clock = now - 600L - i * 1800L - (seed % 2400);
+                problems.add(new ProblemRow(row.hostId(), row.name(), template[0],
+                        Integer.parseInt(template[1]), clock, i % 2 == 0));
+            }
+        }
+        problems.sort(Comparator.comparingLong(ProblemRow::clock).reversed());
     }
 
     private void add(String id, String name, String ip, boolean up,
-                     Double cpu, Double memory, Double disk, int problems) {
+                     Double cpu, Double memory, Double disk, Double network, int problems) {
         servers.put(id, new ServerRow(id, name, ip, up,
-                MetricView.of(cpu), MetricView.of(memory), MetricView.of(disk), problems));
+                MetricView.of(cpu), MetricView.of(memory), MetricView.of(disk),
+                MetricView.traffic(network), problems));
     }
 
     public List<ServerRow> getServers() {
         return List.copyOf(servers.values());
+    }
+
+    public List<ProblemRow> getProblems() {
+        return List.copyOf(problems);
     }
 
     public ServerSummary getSummary(String hostId) {

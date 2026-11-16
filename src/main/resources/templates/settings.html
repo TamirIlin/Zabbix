@@ -127,6 +127,23 @@
                 <p>Используйте отдельный API-токен с правами только на чтение. При необходимости токен можно
                     отозвать в Zabbix — сервис сразу перестанет получать данные.</p>
             </article>
+            <article class="card tip-card disconnect-card" th:if="${configured}">
+                <h3>Отключение от Zabbix</h3>
+                <p>Сервис перестанет обращаться к Zabbix и вернётся в демонстрационный режим.
+                    Сохранённые адрес сервера и API-токен будут удалены.</p>
+                <form method="post" th:action="@{/settings/disconnect}" id="disconnectForm">
+                    <button type="submit" class="btn btn-danger">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"
+                             stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <path d="m19 5-4 4"/>
+                            <path d="M15.5 3.5 20.5 8.5"/>
+                            <path d="M13 7 7.5 12.5a5 5 0 0 0 0 7 5 5 0 0 0 7 0L20 14"/>
+                            <path d="M9 15l-5 5"/>
+                        </svg>
+                        Отключиться от Zabbix
+                    </button>
+                </form>
+            </article>
         </aside>
     </div>
 </main>
