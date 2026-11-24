@@ -1,0 +1,29 @@
+services:
+  mock-zabbix:
+    image: python:3.12-alpine
+    working_dir: /srv
+    volumes:
+      - ./docker/mock_zabbix.py:/srv/mock_zabbix.py:ro
+    command: ["python", "/srv/mock_zabbix.py"]
+    ports:
+      - "8099:8099"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8099/api_jsonrpc.php', data=b'{}', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    depends_on:
+      mock-zabbix:
+        condition: service_healthy
+    ports:
+      - "8080:8080"
+    volumes:
+      - app-data:/app/data
+
+volumes:
+  app-data:

@@ -1,0 +1,8 @@
+.git
+.aiforopenide
+.idea
+.mvn/wrapper/maven-wrapper.jar
+data
+target
+*.log
+*.iml
