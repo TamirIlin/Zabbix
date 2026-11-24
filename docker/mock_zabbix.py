@@ -80,16 +80,24 @@ class Handler(BaseHTTPRequestHandler):
             now = int(time.time())
             return self.ok({"result": [
                 {"eventid": "9001", "name": "High CPU utilization", "clock": str(now - 1200),
-                 "severity": "4", "acknowledged": "0",
-                 "hosts": [{"hostid": "1002", "name": "srv-beta"}]},
+                 "severity": "4", "acknowledged": "0", "objectid": "2001"},
                 {"eventid": "9002", "name": "Disk space is low", "clock": str(now - 5400),
-                 "severity": "2", "acknowledged": "1",
-                 "hosts": [{"hostid": "1001", "name": "srv-alpha"}]},
+                 "severity": "2", "acknowledged": "1", "objectid": "2002"},
             ], "id": req.get("id")})
 
         if method == "trigger.get":
-            return self.ok({"result": [{"triggerid": "2001", "hosts": [{"hostid": "1002"}]}],
-                            "id": req.get("id")})
+            triggers = [
+                {"triggerid": "2001", "name": "High CPU utilization", "priority": "4",
+                 "lastchange": str(int(time.time()) - 1200),
+                 "hosts": [{"hostid": "1002", "name": "srv-beta"}]},
+                {"triggerid": "2002", "name": "Disk space is low", "priority": "2",
+                 "lastchange": str(int(time.time()) - 5400),
+                 "hosts": [{"hostid": "1001", "name": "srv-alpha"}]},
+            ]
+            trigger_ids = params.get("triggerids")
+            if trigger_ids:
+                triggers = [t for t in triggers if t["triggerid"] in trigger_ids]
+            return self.ok({"result": triggers, "id": req.get("id")})
 
         if method in ("history.get", "trend.get"):
             now = int(time.time())

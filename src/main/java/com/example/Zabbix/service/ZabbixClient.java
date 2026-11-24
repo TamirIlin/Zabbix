@@ -155,39 +155,105 @@ public class ZabbixClient {
         output.add("clock");
         output.add("severity");
         output.add("acknowledged");
-        params.putArray("selectHosts").add("hostid").add("name");
+        output.add("objectid");
         params.put("recent", false);
         params.putArray("sortfield").add("eventid");
         params.put("sortorder", "DESC");
         params.put("limit", 1000);
 
         JsonNode result = call(baseUrl, token, "problem.get", params, true);
-        List<ProblemRow> problems = new ArrayList<>();
-        if (result != null && result.isArray()) {
-            for (JsonNode node : result) {
-                String hostId = "";
-                String hostName = "";
-                JsonNode hosts = node.path("hosts");
-                if (hosts.isArray() && !hosts.isEmpty()) {
-                    hostId = hosts.get(0).path("hostid").asString("");
-                    hostName = hosts.get(0).path("name").asString("");
-                }
-                problems.add(new ProblemRow(
-                        hostId,
-                        hostName,
-                        node.path("name").asString("Проблема"),
-                        node.path("severity").asInt(0),
-                        node.path("clock").asLong(0),
-                        node.path("acknowledged").asInt(0) == 1));
+        if (result == null || !result.isArray() || result.isEmpty()) {
+            return List.of();
+        }
+
+        Set<String> triggerIds = new LinkedHashSet<>();
+        for (JsonNode node : result) {
+            String triggerId = node.path("objectid").asString("");
+            if (!triggerId.isBlank()) {
+                triggerIds.add(triggerId);
             }
+        }
+        Map<String, JsonNode> triggers = loadTriggers(baseUrl, token, triggerIds);
+
+        List<ProblemRow> problems = new ArrayList<>();
+        for (JsonNode node : result) {
+            String triggerId = node.path("objectid").asString("");
+            JsonNode trigger = triggers.get(triggerId);
+            String hostId = "";
+            String hostName = "";
+            JsonNode hosts = node.path("hosts");
+            if (!hosts.isArray() || hosts.isEmpty()) {
+                hosts = trigger == null ? null : trigger.path("hosts");
+            }
+            if (hosts != null && hosts.isArray() && !hosts.isEmpty()) {
+                hostId = hosts.get(0).path("hostid").asString("");
+                hostName = hosts.get(0).path("name").asString("");
+            }
+            String name = node.path("name").asString("");
+            if (name.isBlank() && trigger != null) {
+                name = trigger.path("name").asString("");
+            }
+            int severity = node.path("severity").asInt(-1);
+            if (severity < 0 && trigger != null) {
+                severity = trigger.path("priority").asInt(0);
+            }
+            long clock = node.path("clock").asLong(0);
+            if (clock <= 0 && trigger != null) {
+                clock = trigger.path("lastchange").asLong(0);
+            }
+            problems.add(new ProblemRow(
+                    hostId,
+                    hostName,
+                    name.isBlank() ? "Проблема" : name,
+                    severity,
+                    clock,
+                    node.path("acknowledged").asInt(0) == 1));
         }
         return problems;
     }
 
-    public List<ZabbixItem> getItems(String baseUrl, String token, String hostId) {
+    private Map<String, JsonNode> loadTriggers(String baseUrl, String token, Set<String> triggerIds) {
+        if (triggerIds.isEmpty()) {
+            return Map.of();
+        }
         ObjectNode params = objectMapper.createObjectNode();
-        if (hostId != null && !hostId.isBlank()) {
-            params.putArray("hostids").add(hostId);
+        ArrayNode triggerIdNodes = params.putArray("triggerids");
+        triggerIds.forEach(triggerIdNodes::add);
+        ArrayNode output = params.putArray("output");
+        output.add("triggerid");
+        output.add("name");
+        output.add("priority");
+        output.add("lastchange");
+        params.putArray("selectHosts").add("hostid").add("name");
+        params.put("limit", 1000);
+
+        JsonNode result = call(baseUrl, token, "trigger.get", params, true);
+        Map<String, JsonNode> triggers = new HashMap<>();
+        if (result != null && result.isArray()) {
+            for (JsonNode trigger : result) {
+                String triggerId = trigger.path("triggerid").asString("");
+                if (!triggerId.isBlank()) {
+                    triggers.put(triggerId, trigger);
+                }
+            }
+        }
+        return triggers;
+    }
+
+    public List<ZabbixItem> getItems(String baseUrl, String token, String hostId) {
+        return getItems(baseUrl, token,
+                hostId == null || hostId.isBlank() ? List.of() : List.of(hostId));
+    }
+
+    public List<ZabbixItem> getItems(String baseUrl, String token, List<String> hostIds) {
+        ObjectNode params = objectMapper.createObjectNode();
+        if (hostIds != null && !hostIds.isEmpty()) {
+            ArrayNode ids = params.putArray("hostids");
+            for (String hostId : hostIds) {
+                if (hostId != null && !hostId.isBlank()) {
+                    ids.add(hostId);
+                }
+            }
         }
         ArrayNode output = params.putArray("output");
         output.add("itemid");

@@ -14,6 +14,7 @@ import org.springframework.stereotype.Service;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -22,13 +23,13 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.stream.Collectors;
 
 @Service
 public class DashboardService {
 
     private static final Logger log = LoggerFactory.getLogger(DashboardService.class);
     private static final long CACHE_TTL_MILLIS = 30_000;
+    private static final int HOST_BATCH_SIZE = 50;
     private static final ExecutorService IO_EXECUTOR = Executors.newVirtualThreadPerTaskExecutor();
 
     private final SettingsService settingsService;
@@ -88,12 +89,10 @@ public class DashboardService {
                 CompletableFuture.supplyAsync(() -> zabbixClient.getHosts(url, token), IO_EXECUTOR);
         CompletableFuture<Loaded<Map<String, Integer>>> problemsFuture =
                 CompletableFuture.supplyAsync(() -> loadProblems(url, token), IO_EXECUTOR);
-        CompletableFuture<Loaded<Map<String, List<ZabbixItem>>>> itemsFuture =
-                CompletableFuture.supplyAsync(() -> loadItems(url, token), IO_EXECUTOR);
 
         List<ZabbixHost> hosts = await(hostsFuture);
         Loaded<Map<String, Integer>> problems = await(problemsFuture);
-        Loaded<Map<String, List<ZabbixItem>>> items = await(itemsFuture);
+        Loaded<Map<String, List<ZabbixItem>>> items = loadItems(url, token, hosts);
 
         List<ServerRow> rows = new ArrayList<>();
         for (ZabbixHost host : hosts) {
@@ -136,16 +135,39 @@ public class DashboardService {
         }
     }
 
-    private Loaded<Map<String, List<ZabbixItem>>> loadItems(String url, String token) {
+    private Loaded<Map<String, List<ZabbixItem>>> loadItems(String url, String token,
+                                                             List<ZabbixHost> hosts) {
         try {
-            Map<String, List<ZabbixItem>> byHost = zabbixClient.getItems(url, token, null)
+            List<String> hostIds = hosts.stream()
+                    .map(ZabbixHost::hostId)
+                    .filter(hostId -> hostId != null && !hostId.isBlank())
+                    .toList();
+            List<CompletableFuture<List<ZabbixItem>>> futures = partition(hostIds, HOST_BATCH_SIZE)
                     .stream()
-                    .collect(Collectors.groupingBy(ZabbixItem::hostId));
+                    .map(batch -> CompletableFuture.supplyAsync(
+                            () -> zabbixClient.getItems(url, token, batch), IO_EXECUTOR))
+                    .toList();
+
+            Map<String, List<ZabbixItem>> byHost = new HashMap<>();
+            for (CompletableFuture<List<ZabbixItem>> future : futures) {
+                for (ZabbixItem item : await(future)) {
+                    byHost.computeIfAbsent(item.hostId(), ignored -> new ArrayList<>()).add(item);
+                }
+            }
             return new Loaded<>(byHost, null);
         } catch (ZabbixApiException ex) {
             log.warn("Не удалось получить метрики Zabbix: {}", ex.getUserMessage());
             return new Loaded<>(Map.of(), "Метрики CPU/ОЗУ/диска/сети: " + ex.getUserMessage());
         }
+    }
+
+    private List<List<String>> partition(List<String> values, int batchSize) {
+        List<List<String>> batches = new ArrayList<>();
+        for (int from = 0; from < values.size(); from += batchSize) {
+            int to = Math.min(from + batchSize, values.size());
+            batches.add(List.copyOf(values.subList(from, to)));
+        }
+        return batches;
     }
 
     private Double currentMetric(MetricType type, List<ZabbixItem> items) {
