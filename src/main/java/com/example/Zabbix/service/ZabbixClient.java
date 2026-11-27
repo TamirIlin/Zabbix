@@ -34,12 +34,6 @@ public class ZabbixClient {
 
     private static final Logger log = LoggerFactory.getLogger(ZabbixClient.class);
 
-    private static final String[] ITEM_SEARCH_KEYS = {
-            "system.cpu.util", "perf_counter", "hrProcessorLoad",
-            "vm.memory", "vfs.fs.",
-            "net.if.", "ifHCInOctets", "ifHCOutOctets", "ifInOctets", "ifOutOctets"
-    };
-
     private final ObjectMapper objectMapper;
     private final HttpClient httpClient;
     private final AtomicLong requestId = new AtomicLong(1);
@@ -264,14 +258,13 @@ public class ZabbixClient {
         output.add("units");
         output.add("value_type");
 
-        ObjectNode search = params.putObject("search");
-        ArrayNode searchKeys = search.putArray("key_");
-        for (String key : ITEM_SEARCH_KEYS) {
-            searchKeys.add(key);
-        }
-        params.put("searchByAny", true);
+        // Не фильтруем по ключам: у SNMP-устройств и сетевых шаблонов ключи могут быть
+        // произвольными OID. Берём все активные числовые айтемы хостов и определяем
+        // тип метрики уже на стороне MetricResolver.
         params.putObject("filter").put("status", 0);
         params.put("monitored", true);
+        params.put("sortfield", "itemid");
+        params.put("sortorder", "ASC");
         params.put("limit", 100000);
 
         JsonNode result = call(baseUrl, token, "item.get", params, true);
